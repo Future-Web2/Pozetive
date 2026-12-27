@@ -30,6 +30,10 @@ h1 .name{font-size:1.62em;line-height:1.05;color:#ffd9a0}h1 span:nth-child(2){tr
 #again:hover{color:var(--ink)}
 #hint{position:fixed;left:50%;bottom:calc(8vh + env(safe-area-inset-bottom));translate:-50% 0;white-space:nowrap;opacity:0;visibility:hidden;transition:opacity .6s,visibility .6s;border:1px solid #e8b96870;border-radius:24px;background:#1d0509d9;min-height:48px;padding:0 26px}
 #hint.on{opacity:1;visibility:visible}
+#sound{position:fixed;top:calc(10px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));width:44px;min-height:44px;padding:0;display:grid;place-items:center;color:var(--gold);opacity:0;visibility:hidden;transition:opacity .8s,visibility .8s}
+#sound.on{opacity:.8;visibility:visible}#sound:hover{opacity:1}
+#sound svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#sound .no{display:none}#sound[aria-pressed=false] .no{display:block}#sound[aria-pressed=false] .yes{display:none}
 @media(min-aspect-ratio:11/10){
   main{inset:0 auto 0 0;width:50vw;align-content:center;justify-items:start;padding:20px 0 20px max(5vw,env(safe-area-inset-left))}
   h1{font-size:clamp(32px,4.5vw,76px);text-align:start}#code{font-size:clamp(13px,1.25vw,19px)}
@@ -52,6 +56,7 @@ h1 .name{font-size:1.62em;line-height:1.05;color:#ffd9a0}h1 span:nth-child(2){tr
   <button id="again" type="button">Открыть ещё раз</button>
 </main>
 <button id="hint" type="button">Сломай печать</button>
+<button id="sound" type="button" aria-label="Музыка" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="yes" d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a8 8 0 0 1 0 11"/><path class="no" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
 <!-- ===================================================== -->
 
 <script>
@@ -69,6 +74,12 @@ const COLORS = {                                                          // r, 
   leaf:  [[.002,.045,.022],[.03,.27,.105],[.58,.95,.60]],
   wing:  [[.15,.022,.006],[.92,.42,.07],[1,.88,.60]],
   gold:  [1,.70,.30]
+};
+const MUSIC = {                                                           // секунды внутри music.mp3
+  file: 'music.mp3', volume: .85, beat: .7317,
+  start: .06,                                                             // куплет: звучит с открытия конверта (в песне 0:51)
+  loopA: 8.8405, loopB: 20.5478,                                          // тихий проигрыш: повторяется, пока ждём касания тюльпана
+  drop: 21.4995, end: 44.9142                                             // самая активная часть: вступает вместе с лепестками
 };
 const COUNT = { petals: 6500, heart: 2300, air: 340 };                    // сколько слов летает
 
@@ -279,8 +290,8 @@ void main(){vec3 c=vec3(0);for(int i=0;i<4;i++)c+=texture(uTex,uv+uPx*(vec2(i&1,
 const pBlur = program(FULL, `in vec2 uv;out vec4 o;uniform sampler2D uTex;uniform vec2 uPx;
 void main(){vec3 c=texture(uTex,uv).rgb*.227;c+=(texture(uTex,uv+uPx*1.385).rgb+texture(uTex,uv-uPx*1.385).rgb)*.3162;
   c+=(texture(uTex,uv+uPx*3.231).rgb+texture(uTex,uv-uPx*3.231).rgb)*.0703;o=vec4(c,1);}`);
-const pOut = program(FULL, `in vec2 uv;out vec4 o;uniform sampler2D uTex,uB1,uB2;uniform float uTime,uShade;
-void main(){vec3 c=texture(uTex,uv).rgb+texture(uB1,uv).rgb*.42+texture(uB2,uv).rgb*.50;
+const pOut = program(FULL, `in vec2 uv;out vec4 o;uniform sampler2D uTex,uB1,uB2;uniform float uTime,uShade,uBeat;
+void main(){vec3 c=texture(uTex,uv).rgb+(texture(uB1,uv).rgb*.42+texture(uB2,uv).rgb*.50)*(1.+.45*uBeat);
   c*=mix(1.,smoothstep(.06,.42,uv.y),uShade);
   c=1.-exp(-c*1.45);c=pow(c,vec3(.90));vec2 q=uv-.5;c*=1.-dot(q,q)*.55;
   c+=(hash(gl_FragCoord.xy+fract(uTime)*61.)-.5)/160.;o=vec4(c,1);}`);
@@ -456,6 +467,7 @@ const tex = (unit, name, t) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTe
    G  с 2.2 после C: слова слетают со страниц и сплетают бутон, растут стебель и листья
    T  касание: лепестки, бабочка (2.2–7.4), большое сердце (4.4–8), надпись (6.4) */
 const FLIP = 2.7, SEAL_AT = 4.1, COVER_AT = 3.6, GROW = 2.2, READY = 3.9, TEXT_AT = 6.4, still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const clock = () => performance.now() / 1000;
 let t0, sealAt, coverAt, bloomAt, yaw = 0, yawV = 0, bursts = [], cam = null, shown = false;
 function restart() { t0 = performance.now() / 1000; sealAt = coverAt = bloomAt = Infinity; bursts = []; yaw = yawV = 0; if (still) { t0 -= 80; sealAt = t0 + 5; coverAt = t0 + 10; bloomAt = t0 + 20; } }
 restart();
@@ -465,6 +477,58 @@ function flight(T) {                                                       // п
   const s = ease((T - 2.2) / 5.2), a = s * TAU * 1.5 - PI / 2, r = sin(PI * s) * 1.4, w = ease((T - 6.4) / 2);
   return [cos(a) * r + w * .14 * sin(T * .9), mix(.35, HOME[1], s ** .8) + sin(PI * s) * .55 + w * .09 * sin(T * 1.7), mix(0, HOME[2], s) + sin(a) * r * .5 + sin(PI * s) * .35];
 }
+/* ============ Музыка ============
+   Конверт закрыт: звук глухой, будто изнутри. Клапан открывается: звук раскрывается. Тюльпан: вступает главная часть. */
+const soundBtn = $('sound'), music = { pulse: 0 };
+{
+  const AC = window.AudioContext || window.webkitAudioContext; let ac, buf, plain, src, gain, filter, master, meter, bins, avg = 0, muted = false, from = null, dropped = null;
+  const kill = (fade = .4) => { if (!src) return; const s = src, g = gain, t = ac.currentTime, v = g.gain.value; g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(v, t); g.gain.setTargetAtTime(0, t, fade / 4); s.onended = null; s.stop(t + fade * 1.5); src = null; };
+  const play = (at, offset, a, b) => { src = ac.createBufferSource(); gain = ac.createGain(); src.buffer = buf; src.loop = true; src.loopStart = a; src.loopEnd = b; src.connect(gain).connect(filter); src.start(at, offset); };
+  const wrap = (x, a, b) => x < b ? x : a + (x - a) % (b - a);
+  const paintBtn = () => soundBtn.setAttribute('aria-pressed', String(!muted && !!(src || plain && !plain.paused)));
+  if (AC) try {
+    ac = new AC(); filter = ac.createBiquadFilter(); filter.type = 'lowpass'; filter.Q.value = .5; filter.frequency.value = 18000; master = ac.createGain(); master.gain.value = MUSIC.volume; meter = ac.createAnalyser(); meter.fftSize = 1024; meter.smoothingTimeConstant = .5; bins = new Uint8Array(meter.frequencyBinCount);
+    filter.connect(master).connect(ac.destination); filter.connect(meter);
+    fetch(MUSIC.file).then(r => r.ok ? r.arrayBuffer() : Promise.reject()).then(b => ac.decodeAudioData(b)).then(b => { buf = b; music.sync(); })
+      .catch(() => { plain = new Audio(MUSIC.file); plain.volume = MUSIC.volume; if (from !== null) music.begin(from); });      // файл открыт с диска: играет просто подряд
+  } catch { ac = null; }
+  music.sync = () => {                                                    // включить то место, которое сейчас нужно сцене
+    if (!buf || from === null || ac.state !== 'running' || src) return;
+    const now = clock(), t = ac.currentTime;
+    if (dropped !== null) return chorus(now - dropped);
+    const late = now - from, at = t + max(0, -late), x = max(0, late); play(at, wrap(MUSIC.start + x, MUSIC.loopA, MUSIC.loopB), MUSIC.loopA, MUSIC.loopB);
+    const f = filter.frequency, open = at + max(.05, .55 - x), full = open + 1.5;
+    f.cancelScheduledValues(t); f.setValueAtTime(x > 2 ? 18000 : 380, t); f.setValueAtTime(x > 2 ? 18000 : 380, open); f.exponentialRampToValueAtTime(18000, full);
+    gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(.55, at + .08); gain.gain.setValueAtTime(.55, open); gain.gain.linearRampToValueAtTime(1, full); paintBtn();
+  };
+  const chorus = passed => {                                              // passed: секунд после вступления, может быть меньше нуля
+    const t = ac.currentTime, len = MUSIC.end - MUSIC.drop; if (passed > len * 2 - 1) return;
+    play(t + .01, wrap(MUSIC.drop + passed, MUSIC.drop, MUSIC.end), MUSIC.drop, MUSIC.end); const g = gain.gain, k = t + .01 - passed, me = src;
+    g.setValueAtTime(0, t); g.linearRampToValueAtTime(1, t + .06);
+    if (passed < len) { g.setValueAtTime(1, k + len); g.linearRampToValueAtTime(.62, k + len + 3); } g.setValueAtTime(passed > len + 3 ? 1 : .62, max(t + .07, k + len * 2 - 8)); g.linearRampToValueAtTime(0, k + len * 2 - .2);
+    me.stop(k + len * 2); me.onended = () => { if (src === me) { src = null; paintBtn(); } }; paintBtn();
+  };
+  music.begin = at => { from = at; dropped = still ? at : null; soundBtn.classList.add('on'); if (navigator.audioSession) try { navigator.audioSession.type = 'playback'; } catch {}
+    if (plain) { plain.currentTime = 0; plain.play().then(paintBtn, () => {}); } else if (ac) ac.resume().then(music.sync, () => {}); };
+  music.drop = () => {                                                    // касание тюльпана: басовый подхват и через один удар главная часть
+    if (from === null) return 0; const live = src && ac.state === 'running'; if (!live) { dropped = clock(); return 0; }
+    const f = filter.frequency; f.cancelScheduledValues(ac.currentTime); f.setValueAtTime(18000, ac.currentTime); kill(.09); dropped = clock() + MUSIC.beat; chorus(-MUSIC.beat); return MUSIC.beat - .22;
+  };
+  music.stop = () => { from = dropped = null; if (src) kill(.5); if (plain) plain.pause(); soundBtn.classList.toggle('on', still); paintBtn(); };
+  music.listen = () => {                                                  // насколько сильно сейчас бьёт бас: 0…1
+    if (!meter || !src) return music.pulse *= .9; meter.getByteFrequencyData(bins); const v = (bins[1] + bins[2] + bins[3]) / 765; avg += (v - avg) * .02;
+    const hit = clamp((v - avg * .82) * 3.2); return music.pulse = max(hit * master.gain.value / MUSIC.volume, music.pulse * .9);
+  };
+  if (still) { soundBtn.classList.add('on'); paintBtn(); }                 // без анимации музыку включает только кнопка
+  soundBtn.addEventListener('click', () => {
+    if (from === null) return music.begin(clock());
+    if (plain) { muted = !muted; plain.muted = muted; return paintBtn(); }
+    if (!src && !muted) { dropped = clock(); return ac.resume().then(music.sync); }                     // песня закончилась: ещё раз главная часть
+    muted = !muted; master.gain.setTargetAtTime(muted ? 0 : MUSIC.volume, ac.currentTime, .08); paintBtn();
+  });
+  document.addEventListener('visibilitychange', () => { if (!ac || from === null) return; if (document.hidden) { ac.suspend(); if (plain) plain.pause(); } else { ac.resume().then(music.sync, () => {}); if (plain) plain.play().catch(() => {}); } });
+}
+
 const lerp = (a, b, t) => a.map((x, i) => mix(x, b[i], t));
 function drawPaper(VP, eye, now, B, C, G, T, light) {                     // конверт и открытка
   const a = now - t0, open = ease((B - .5) / 1.25), away = ease((B - 2.4) / 1.4), press = B > 0 ? Math.exp(-(((B - .22) / .13) ** 2)) : 0;
@@ -507,6 +571,7 @@ function render(now) {
   resize();
   const life = now - t0, B = max(0, now - sealAt), C = max(0, now - coverAt), time = max(0, now - coverAt - GROW), T = max(0, now - bloomAt), asp = W / H, wide = asp > 1.1;
   const form = clamp(time / 3.4), heart = clamp((T - 4.4) / 3.4), end = ease((T - 3.4) / 3.6), look = ease(T / 2.4) * (1 - ease((T - 2.6) / 2.6));
+  const beat = still ? 0 : music.listen();
   const S = [sin(life * .8) * .0035, cos(life * .63) * .0025];
 
   /* камера: у каждой сцены свой кадр [ширина, высота, центр y, z, наклон, область x, y, w, h] */
@@ -527,7 +592,7 @@ function render(now) {
 
   gl.bindFramebuffer(gl.FRAMEBUFFER, ms.f); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
-  use(pBack, {uC: [area.x, 1 - area.y + .04], uAsp: asp, uGlow: .85 * (1 - ease(C / 2)) + .25 * form + .5 * end}); draw(empty);
+  use(pBack, {uC: [area.x, 1 - area.y + .04], uAsp: asp, uGlow: .85 * (1 - ease(C / 2)) + .25 * form + .5 * end + .45 * beat}); draw(empty);
   gl.enable(gl.DEPTH_TEST);
 
   drawPaper(VP, eye, now, B, C, time, T, ease(life / 1.2));
@@ -575,8 +640,8 @@ function render(now) {
 
   /* светящееся поверх: вода, слова, сердечки */
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
-  use(pFloor, {uVP: VP, uTime: life, uForm: ease((life - .6) / 4), uGlow: .30 + .25 * form + .40 * end}); draw(mFloor);
-  use(pWord, {uVP: VP, uEye: eye, uS: S, uTime: life, uForm: form, uPage: -3.13, uDim: ease((time - 3) / 1.4), uHeart: heart, uH: [0, 1.55, -1.5, 3.0]});
+  use(pFloor, {uVP: VP, uTime: life, uForm: ease((life - .6) / 4), uGlow: .30 + .25 * form + .40 * end + .5 * beat}); draw(mFloor);
+  use(pWord, {uVP: VP, uEye: eye, uS: S, uTime: life, uForm: form, uPage: -3.13, uDim: ease((time - 3) / 1.4), uHeart: heart, uH: [0, 1.55, -1.5, 3.0 * (1 + .022 * beat)]});
   gl.uniform4fv(U.uA, A.flat()); gl.uniform4fv(U.uT, TT.flat()); gl.uniform4fv(U.uC, CC.flat()); tex(0, 'uTex', atlas);
   put('uMode', 0); if (time > 0) draw(wPetal); put('uMode', 2); draw(wAir); if (heart > 0) { put('uMode', 1); draw(wHeart); }
   if (spr) { gl.bindBuffer(gl.ARRAY_BUFFER, sprBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sprData, 0, spr * 8); use(pSpr, {uVP: VP, uX: X, uY: Y, uGold: K.gold}); mSpr.inst = spr; draw(mSpr); }
@@ -587,7 +652,7 @@ function render(now) {
   const pass = (p, to, from, set) => { gl.bindFramebuffer(gl.FRAMEBUFFER, to ? to.f : null); gl.viewport(0, 0, to ? to.w : W, to ? to.h : H); use(p, set); tex(0, 'uTex', from.t); draw(empty); };
   pass(pDown, b1a, scene, {uPx: [1 / W, 1 / H], uCut: .55}); pass(pBlur, b1b, b1a, {uPx: [1 / b1a.w, 0]}); pass(pBlur, b1a, b1b, {uPx: [0, 1 / b1a.h]});
   pass(pDown, b2a, b1a, {uPx: [1 / b1a.w, 1 / b1a.h], uCut: 0}); for (let i = 1; i < 3; i++) { pass(pBlur, b2b, b2a, {uPx: [i / b2a.w, 0]}); pass(pBlur, b2a, b2b, {uPx: [0, i / b2a.h]}); }
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); use(pOut, {uTime: life, uShade: wide ? 0 : end * .9}); tex(1, 'uB1', b1a.t); tex(2, 'uB2', b2a.t); tex(0, 'uTex', scene.t); draw(empty);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); use(pOut, {uBeat: beat, uTime: life, uShade: wide ? 0 : end * .9}); tex(1, 'uB1', b1a.t); tex(2, 'uB2', b2a.t); tex(0, 'uTex', scene.t); draw(empty);
 
   const step = sealAt === Infinity ? (life > SEAL_AT && 'Сломай печать') : coverAt === Infinity ? (B > COVER_AT && 'Открой открытку') : bloomAt === Infinity && time > READY && 'Коснись тюльпана';
   if (step && hint.textContent !== step) hint.textContent = step; hint.classList.toggle('on', !!step);
@@ -595,11 +660,10 @@ function render(now) {
 }
 
 /* ============ Управление ============ */
-const clock = () => performance.now() / 1000;
 function open() {                                                          // следующий шаг; раннее касание ждёт своей очереди
   const now = clock();
-  if (sealAt === Infinity) sealAt = max(now, t0 + SEAL_AT); else if (coverAt === Infinity) { if (now > sealAt + 2) coverAt = max(now, sealAt + COVER_AT); }
-  else if (bloomAt === Infinity && now > coverAt + GROW + 1.5) bloomAt = max(now, coverAt + GROW + READY);
+  if (sealAt === Infinity) music.begin(sealAt = max(now, t0 + SEAL_AT)); else if (coverAt === Infinity) { if (now > sealAt + 2) coverAt = max(now, sealAt + COVER_AT); }
+  else if (bloomAt === Infinity && now > coverAt + GROW + READY) bloomAt = Math.max(now, coverAt + GROW + READY) + music.drop();
 }
 function burst(x, y) {
   if (!cam) return; const r = canvas.getBoundingClientRect(), {eye, X, Y, dist, area, asp, fov} = cam;
@@ -614,7 +678,7 @@ canvas.addEventListener('pointermove', e => { if (!down) return; const d = e.cli
 canvas.addEventListener('pointerup', e => { if (down && down.far <= 8) { if (bloomAt < clock()) burst(e.clientX, e.clientY); open(); if (still) kick(); } down = null; });
 canvas.addEventListener('pointercancel', () => down = null);
 hint.addEventListener('click', open);
-$('again').addEventListener('click', () => { restart(); if (still) kick(); });
+$('again').addEventListener('click', () => { music.stop(); restart(); if (still) kick(); });
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); cancelAnimationFrame(raf); card.classList.add('show'); });
 canvas.addEventListener('webglcontextrestored', () => location.reload());
 
